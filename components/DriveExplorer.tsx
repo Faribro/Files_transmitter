@@ -217,11 +217,7 @@ function StatusBadge({ status, isSupplemental }: { status: MetricStatus, isSuppl
 
   switch (status) {
     case 'VERIFIED_RULES_ONLY':
-      return (
-        <span className="inline-flex items-center gap-1 text-[9px] font-black px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
-          <CheckCircle2 className="w-2.5 h-2.5 text-emerald-600" /> Verified (Rules Only)
-        </span>
-      )
+      return null
     case 'REVIEW_REQUIRED':
       return (
         <span className="inline-flex items-center gap-1 text-[9px] font-black px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200">
@@ -386,11 +382,6 @@ export default function DriveExplorer({ facility, initialMonth, onMonthSelect }:
                 <p className="text-xs font-bold text-slate-400 mt-0.5">
                   Official Jan–Jun 2026 Target: <span className="text-slate-700 font-extrabold">{facility === 'AKROSS' ? fmtNum(CORE_AKROSS_JAN_JUN_TOTAL) : fmtNum(CORE_DAVO_JAN_JUN_TOTAL)}</span> screenings
                 </p>
-              </div>
-              <div className="flex items-center gap-2">
-                <span className="text-[11px] font-black text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-1 rounded-xl">
-                  Gate 1: 167,875 Hash Parity Passed
-                </span>
               </div>
             </div>
 

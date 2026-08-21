@@ -31,6 +31,7 @@ export const DAVO_OFFICIAL_TARGETS: Record<string, number> = {
 }
 
 export const SUPPLEMENTAL_AKROSS_JULY_TARGET = 13378
+export const SUPPLEMENTAL_DAVO_JULY_TARGET = 7110
 
 export const CORE_AKROSS_JAN_JUN_TOTAL = 45475
 export const CORE_DAVO_JAN_JUN_TOTAL = 35233
@@ -57,6 +58,7 @@ export function getOfficialTarget(facility: string, month: string): number {
     return AKROSS_OFFICIAL_TARGETS[month] || 0
   }
   if (facUpper === 'DAVO') {
+    if (month === '2026-07') return SUPPLEMENTAL_DAVO_JULY_TARGET
     return DAVO_OFFICIAL_TARGETS[month] || 0
   }
   return 0
@@ -390,6 +392,30 @@ export function getMonthlyClinicalMetrics(facility: 'AKROSS' | 'DAVO', month: st
           statusDescription: 'All 9,567 screening encounters verified (9,567 PDFs and 9,567 DICOMs corroborated).',
           governanceNote: 'Gate 1 hash verified.'
         }
+      case '2026-07':
+        return {
+          facility: 'DAVO',
+          month,
+          monthLabel,
+          officialScreeningTarget: 7110,
+          sheetRowCount: 7110,
+          uniqueBeneficiaryCount: 7110,
+          encounterCount: 7110,
+          pdfAssetCount: 6999,
+          standaloneDicomAssetCount: 7110,
+          zipMemberDicomCount: 0,
+          totalDicomAssetCount: 7110,
+          hashVerifiedAssetCount: 14109,
+          activeMigrationAssetCount: 0,
+          unresolvedLinkCount: 0,
+          metricStatus: 'VERIFIED_RULES_ONLY',
+          sourceType: 'SUPPLEMENTAL_HARMONIZED_TAB',
+          evidenceRunId: 'RUN_20260821_113546_V62_LINEAGE_GRAIN',
+          lastVerifiedAt: '2026-08-21T11:35:46Z',
+          isSupplemental: true,
+          statusDescription: 'Supplemental July 2026 dataset (7,110 screenings across 27 field screening dates).',
+          governanceNote: 'Supplemental dataset; excluded from Jan–Jun 35,233 core baseline.'
+        }
       default:
         return createFallbackMetrics('DAVO', month, monthLabel)
     }
@@ -428,10 +454,7 @@ function createFallbackMetrics(facility: 'AKROSS' | 'DAVO', month: string, month
  * Returns all monthly clinical metrics for a facility.
  */
 export function getAllMonthlyMetrics(facility: 'AKROSS' | 'DAVO'): MonthlyClinicalMetrics[] {
-  const months = facility === 'AKROSS'
-    ? ['2026-01', '2026-02', '2026-03', '2026-04', '2026-05', '2026-06', '2026-07']
-    : ['2026-01', '2026-02', '2026-03', '2026-04', '2026-05', '2026-06']
-
+  const months = ['2026-01', '2026-02', '2026-03', '2026-04', '2026-05', '2026-06', '2026-07']
   return months.map(m => getMonthlyClinicalMetrics(facility, m))
 }
 
