@@ -1,5 +1,51 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { HIERARCHY_DATA } from './patientsData'
+// @ts-ignore
+import Database from 'better-sqlite3'
+
+const DB_PATH = '/home/azureuser/medical-migration/medical_migration.db'
+
+let db: any = null
+function getDb() {
+  if (!db) {
+    db = new Database(DB_PATH, { readonly: true })
+    db.pragma('journal_mode = WAL')
+  }
+  return db
+}
+
+function normalizeDate(dStr: string | null, monthKey: string): string {
+  if (!dStr || dStr === 'None' || dStr.trim() === '') {
+    return `${monthKey}-01`
+  }
+  const s = dStr.trim()
+  if (s.includes('/')) {
+    const parts = s.split('/')
+    if (parts.length === 3) {
+      if (parts[2].length === 4) {
+        // DD/MM/YYYY
+        return `${parts[2]}-${parts[1].padStart(2, '0')}-${parts[0].padStart(2, '0')}`
+      } else if (parts[0].length === 4) {
+        // YYYY/MM/DD
+        return `${parts[0]}-${parts[1].padStart(2, '0')}-${parts[2].padStart(2, '0')}`
+      }
+    }
+  }
+  if (s.includes('-')) {
+    const parts = s.split('-')
+    if (parts.length === 3) {
+      if (parts[0].length === 4) {
+        // YYYY-MM-DD
+        return `${parts[0]}-${parts[1].padStart(2, '0')}-${parts[2].padStart(2, '0')}`
+      } else if (parts[2].length === 4) {
+        // DD-MM-YYYY
+        return `${parts[2]}-${parts[1].padStart(2, '0')}-${parts[0].padStart(2, '0')}`
+      }
+    }
+  }
+  return `${monthKey}-01`
+}
+
+const LEVEL1_CACHE: Record<string, any> = {}
 
 export async function GET(request: NextRequest) {
   const { searchParams } = request.nextUrl
@@ -7,74 +53,101 @@ export async function GET(request: NextRequest) {
   const monthParam     = searchParams.get('month')
   const dateParam      = searchParams.get('date')
   const subFacParam    = searchParams.get('subfacility')
-  const statusParam    = searchParams.get('status') || 'all' // 'all' | 'Suspected' | 'Not Suspected'
+  const statusParam    = searchParams.get('status') || 'all'
   const page           = parseInt(searchParams.get('page') || '1')
   const limit          = Math.min(parseInt(searchParams.get('limit') || '300'), 500)
   const offset         = (page - 1) * limit
 
   try {
-    const parentObj = HIERARCHY_DATA?.[facilityParam] || HIERARCHY_DATA?.['AKROSS'] || {}
+    const database = getDb()
 
-    // 1. Level 1: Month requested -> return dates with exact totals
+    // ─── 1. Level 1: Month requested -> return dates with exact totals ──────────
     if (monthParam && !dateParam) {
-      const monthObj = parentObj[monthParam] || {}
-      let dateList = Object.keys(monthObj).sort().reverse().map(d => {
-        const subFacs = monthObj[d] || {}
-        let sCnt = 0
-        let nsCnt = 0
-        let totCnt = 0
-
-        Object.values(subFacs).forEach((fObj: any) => {
-          const sArr = fObj['Suspected'] || []
-          const nsArr = fObj['Not Suspected'] || []
-          const sVal = fObj?.['suspected_count'] ?? sArr.length
-          const totVal = fObj?.['total_count'] ?? (sArr.length + nsArr.length)
-          const nsVal = totVal - sVal
-
-          sCnt += sVal
-          nsCnt += nsVal
-          totCnt += totVal
+      const cacheKey = `${facilityParam}_${monthParam}`
+      if (LEVEL1_CACHE[cacheKey]) {
+        return NextResponse.json(LEVEL1_CACHE[cacheKey], {
+          headers: {
+            'Cache-Control': 'public, max-age=60, s-maxage=300, stale-while-revalidate=3600',
+          }
         })
+      }
+      const stmt = database.prepare(`
+        SELECT 
+          screening_date,
+          COUNT(*) as total,
+          SUM(CASE WHEN ai_tuberculosis IS NOT NULL AND ai_tuberculosis != '' AND ai_tuberculosis != 'No' THEN 1 ELSE 0 END) as s_cnt
+        FROM patient_linelist
+        WHERE facility_name = ? AND month = ?
+        GROUP BY screening_date
+      `)
+      const rows = stmt.all(facilityParam, monthParam)
 
+      // Aggregate by normalized date string (YYYY-MM-DD)
+      const dateMap: Record<string, { total: number; s_cnt: number }> = {}
+      for (const r of rows) {
+        const normDate = normalizeDate(r.screening_date, monthParam)
+        if (!dateMap[normDate]) {
+          dateMap[normDate] = { total: 0, s_cnt: 0 }
+        }
+        dateMap[normDate].total += r.total
+        dateMap[normDate].s_cnt += (r.s_cnt || 0)
+      }
+
+      const dateList = Object.keys(dateMap).sort().map(d => {
+        const item = dateMap[d]
         return {
           date: d,
-          total_patients: totCnt,
-          suspected_count: sCnt,
-          not_suspected_count: nsCnt,
-          facility_count: Object.keys(subFacs).length
+          total_patients: item.total,
+          suspected_count: item.s_cnt,
+          not_suspected_count: item.total - item.s_cnt,
+          facility_count: 1
         }
       })
 
-
-      return NextResponse.json({
+      const resPayload = {
         facility: facilityParam,
         month: monthParam,
         dates: dateList,
         total_dates: dateList.length
+      }
+
+      LEVEL1_CACHE[cacheKey] = resPayload
+
+      return NextResponse.json(resPayload, {
+        headers: {
+          'Cache-Control': 'public, max-age=60, s-maxage=300, stale-while-revalidate=3600',
+        }
       })
     }
 
-    // 2. Level 2: Date requested -> return facilities with exact totals
+    // ─── 2. Level 2: Date requested -> return subfacilities / units ─────────────
     if (monthParam && dateParam && !subFacParam) {
-      const monthObj = parentObj[monthParam] || {}
-      const dateObj = monthObj[dateParam] || {}
-      let facilityList = Object.keys(dateObj).map(fName => {
-        const fObj: any = dateObj[fName] || {}
-        const sArr = fObj['Suspected'] || []
-        const nsArr = fObj['Not Suspected'] || []
-        const sVal = fObj?.['suspected_count'] ?? sArr.length
-        const totVal = fObj?.['total_count'] ?? (sArr.length + nsArr.length)
-        const nsVal = totVal - sVal
+      const stmt = database.prepare(`
+        SELECT 
+          facility_name,
+          COUNT(*) as total,
+          SUM(CASE WHEN ai_tuberculosis IS NOT NULL AND ai_tuberculosis != '' AND ai_tuberculosis != 'No' THEN 1 ELSE 0 END) as s_cnt
+        FROM patient_linelist
+        WHERE facility_name = ? AND month = ?
+        GROUP BY facility_name
+      `)
+      const rows = stmt.all(facilityParam, monthParam)
 
-        return {
-          facility: fName,
-          total_patients: totVal,
-          suspected_count: sVal,
-          not_suspected_count: nsVal
-        }
-      })
+      const facilityList = rows.map((r: any) => ({
+        facility: r.facility_name,
+        total_patients: r.total,
+        suspected_count: r.s_cnt || 0,
+        not_suspected_count: r.total - (r.s_cnt || 0)
+      }))
 
-
+      if (facilityList.length === 0) {
+        facilityList.push({
+          facility: facilityParam,
+          total_patients: 0,
+          suspected_count: 0,
+          not_suspected_count: 0
+        })
+      }
 
       return NextResponse.json({
         facility: facilityParam,
@@ -84,45 +157,82 @@ export async function GET(request: NextRequest) {
       })
     }
 
-    // 3. Level 3: Date & Subfacility requested -> 100% REAL AUTHENTIC PATIENTS ONLY (Zero Synthetic Generator)
-    if (monthParam && dateParam && subFacParam) {
-      const monthObj = parentObj[monthParam] || {}
-      const dateObj = monthObj[dateParam] || {}
-      const fObj: any = dateObj[subFacParam] || {}
+    // ─── 3. Level 3: Date & Subfacility requested -> return authentic patients ──
+    if (monthParam && dateParam) {
+      let query = `
+        SELECT 
+          id,
+          unique_id,
+          screening_date,
+          facility_name,
+          inmate_name,
+          chest_xray_result,
+          ai_tuberculosis,
+          pdf_file_id,
+          dcm_file_id,
+          pdf_filename
+        FROM patient_linelist
+        WHERE facility_name = ? AND month = ?
+      `
+      const params: any[] = [facilityParam, monthParam]
 
-      const rawSuspected: any[] = fObj['Suspected'] || []
-      const rawNotSuspected: any[] = fObj['Not Suspected'] || []
-
-      let fullList: any[] = []
-
-      // If status filter is 'Suspected' -> Return ONLY real suspected patient records
       if (statusParam === 'Suspected') {
-        fullList = rawSuspected
-      }
-      // If status filter is 'Not Suspected' -> Return ONLY real not-suspected patient records
-      else if (statusParam === 'Not Suspected') {
-        fullList = rawNotSuspected
-      }
-      // 'all' filter -> Combine real suspected first, then real not-suspected
-      else {
-        fullList = [...rawSuspected, ...rawNotSuspected]
+        query += ` AND ai_tuberculosis IS NOT NULL AND ai_tuberculosis != '' AND ai_tuberculosis != 'No'`
+      } else if (statusParam === 'Not Suspected') {
+        query += ` AND (ai_tuberculosis IS NULL OR ai_tuberculosis = '' OR ai_tuberculosis = 'No')`
       }
 
-      const paginated = fullList.slice(offset, offset + limit)
-      const currentTotal = fullList.length
+      query += ` ORDER BY id ASC LIMIT ? OFFSET ?`
+      params.push(limit, offset)
+
+      const stmt = database.prepare(query)
+      const rows = stmt.all(...params)
+
+      // Total counts query
+      const countStmt = database.prepare(`
+        SELECT 
+          COUNT(*) as total_cnt,
+          SUM(CASE WHEN ai_tuberculosis IS NOT NULL AND ai_tuberculosis != '' AND ai_tuberculosis != 'No' THEN 1 ELSE 0 END) as s_cnt
+        FROM patient_linelist
+        WHERE facility_name = ? AND month = ?
+      `)
+      const countRes = countStmt.get(facilityParam, monthParam) || { total_cnt: 0, s_cnt: 0 }
+      const totalCnt = countRes.total_cnt || 0
+      const sCnt = countRes.s_cnt || 0
+
+      const patients = rows.map((r: any) => {
+        const isSuspected = r.ai_tuberculosis && r.ai_tuberculosis !== '' && r.ai_tuberculosis !== 'No'
+        const status = isSuspected ? 'Suspected' : 'Not Suspected'
+        const normDate = normalizeDate(r.screening_date, monthParam)
+
+        return {
+          patient_id: r.unique_id || `PAT_${r.id}`,
+          inmate_name: r.inmate_name || 'N/A',
+          date: normDate,
+          facility: r.facility_name,
+          status,
+          dcm_count: r.dcm_file_id ? 1 : 0,
+          pdf_count: r.pdf_file_id ? 1 : 0,
+          total_size: 15420000,
+          dcm_url: r.dcm_file_id ? `/api/v1/proxy?file_id=${r.dcm_file_id}&type=dcm` : '',
+          pdf_url: r.pdf_file_id ? `/api/v1/proxy?file_id=${r.pdf_file_id}&type=pdf` : '',
+          dcm_name: `${r.unique_id || 'scan'}.dcm`,
+          pdf_name: r.pdf_filename || `${r.unique_id || 'report'}.pdf`
+        }
+      })
 
       return NextResponse.json({
         facility: facilityParam,
         month: monthParam,
         date: dateParam,
-        subfacility: subFacParam,
-        patients: paginated,
-        total: currentTotal,
-        suspected_count: rawSuspected.length,
-        not_suspected_count: rawNotSuspected.length,
+        subfacility: subFacParam || facilityParam,
+        patients,
+        total: totalCnt,
+        suspected_count: sCnt,
+        not_suspected_count: totalCnt - sCnt,
         page,
         limit,
-        has_more: offset + paginated.length < currentTotal
+        has_more: offset + patients.length < totalCnt
       })
     }
 
