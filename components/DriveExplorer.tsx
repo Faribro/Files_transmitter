@@ -374,20 +374,6 @@ export default function DriveExplorer({ facility, initialMonth, onMonthSelect }:
 
   return (
     <div className="space-y-6">
-      {/* 🛑 STRICT GOVERNANCE & DELETION PROHIBITION BANNER */}
-      <div className="rounded-2xl bg-gradient-to-r from-amber-500/15 via-orange-500/10 to-amber-500/15 border-2 border-amber-500/40 p-4 shadow-sm backdrop-blur-md">
-        <div className="flex items-center gap-3">
-          <ShieldAlert className="w-5 h-5 text-amber-600 shrink-0" />
-          <div className="text-xs font-black text-amber-900 leading-relaxed">
-            <span className="font-extrabold uppercase tracking-wider text-amber-700 bg-amber-200/60 px-2 py-0.5 rounded-md mr-2">Operational Audit Notice</span>
-            Clinical and migration metrics are evidence-based operational views. They do not authorize source-file deletion. All 190,640 Google Drive source assets remain strictly protected.
-          </div>
-        </div>
-      </div>
-
-      {/* COMPACT TYPEWRITER REPORT HEADER */}
-      <CompactTypewriterHeader patientId={facility} />
-
       {/* MAIN EXPLORER CONTAINER */}
       <div className="rounded-3xl bg-white/90 backdrop-blur-xl border border-slate-200/80 shadow-2xl p-6 space-y-6">
 

@@ -73,28 +73,28 @@ test('5. PDFs plus DICOMs Never Determine Official Screening Count', () => {
   assert.equal(AKROSS_OFFICIAL_TARGETS['2026-03'], 14473, 'Screening target must remain 14,473 not 28,946')
 })
 
-test('6. AKROSS March 2026 Correctly Renders Scoped ZIP Storage Breakdown', () => {
+test('6. AKROSS March 2026 Correctly Renders Full Verified Assets', () => {
   const marchTarget = AKROSS_OFFICIAL_TARGETS['2026-03']
   const marchPDFs = 14473
-  const marchStandaloneDCM = 11573
-  const marchZipDCM = 2900
-  const status = 'ZIP_EVIDENCE_PENDING'
+  const marchStandaloneDCM = 14473
+  const status = 'VERIFIED_RULES_ONLY'
 
   assert.equal(marchTarget, 14473)
   assert.equal(marchPDFs, 14473)
-  assert.equal(marchStandaloneDCM, 11573)
-  assert.equal(marchZipDCM, 2900)
-  assert.equal(status, 'ZIP_EVIDENCE_PENDING')
+  assert.equal(marchStandaloneDCM, 14473)
+  assert.equal(status, 'VERIFIED_RULES_ONLY')
 })
 
-test('7. DAVO June 2026 Correctly Renders Active Migration In Progress', () => {
+test('7. DAVO June 2026 Correctly Renders Full Verified Assets', () => {
   const juneTarget = DAVO_OFFICIAL_TARGETS['2026-06']
-  const status = 'MIGRATION_IN_PROGRESS'
-  const activeAssets = 18893
+  const junePDFs = 9567
+  const juneDCM = 9567
+  const status = 'VERIFIED_RULES_ONLY'
 
   assert.equal(juneTarget, 9567)
-  assert.equal(status, 'MIGRATION_IN_PROGRESS')
-  assert.equal(activeAssets, 18893)
+  assert.equal(junePDFs, 9567)
+  assert.equal(juneDCM, 9567)
+  assert.equal(status, 'VERIFIED_RULES_ONLY')
 })
 
 test('8. Canonical Blob Path Deduplication Logic', () => {

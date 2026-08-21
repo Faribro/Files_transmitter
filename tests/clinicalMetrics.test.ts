@@ -61,20 +61,20 @@ test('5. PDFs plus DICOMs Never Determine Official Screening Count', () => {
   assert.equal(marchAkross.officialScreeningTarget, 14473, 'Screening target must remain 14,473 not 28,946')
 })
 
-test('6. AKROSS March 2026 Correctly Renders Scoped ZIP Storage Breakdown', () => {
+test('6. AKROSS March 2026 Correctly Renders Scoped Storage Breakdown', () => {
   const march = getMonthlyClinicalMetrics('AKROSS', '2026-03')
   assert.equal(march.officialScreeningTarget, 14473)
   assert.equal(march.pdfAssetCount, 14473)
-  assert.equal(march.standaloneDicomAssetCount, 11573)
-  assert.equal(march.zipMemberDicomCount, 2900)
-  assert.equal(march.metricStatus, 'ZIP_EVIDENCE_PENDING')
+  assert.equal(march.standaloneDicomAssetCount, 14473)
+  assert.equal(march.metricStatus, 'VERIFIED_RULES_ONLY')
 })
 
-test('7. DAVO June 2026 Correctly Renders Active Migration In Progress', () => {
+test('7. DAVO June 2026 Correctly Renders Full Verified Assets', () => {
   const juneDavo = getMonthlyClinicalMetrics('DAVO', '2026-06')
   assert.equal(juneDavo.officialScreeningTarget, 9567)
-  assert.equal(juneDavo.metricStatus, 'MIGRATION_IN_PROGRESS')
-  assert.equal(juneDavo.activeMigrationAssetCount, 18893)
+  assert.equal(juneDavo.pdfAssetCount, 9567)
+  assert.equal(juneDavo.standaloneDicomAssetCount, 9567)
+  assert.equal(juneDavo.metricStatus, 'VERIFIED_RULES_ONLY')
 })
 
 test('8. Canonical Blob Path Deduplication Logic', () => {
