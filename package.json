@@ -6,7 +6,9 @@
     "dev": "next dev",
     "build": "next build --webpack",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "type-check": "tsc --noEmit",
+    "test": "node --test tests/*.test.mjs"
   },
   "dependencies": {
     "@azure/storage-blob": "^12.32.0",
@@ -21,6 +23,7 @@
     "@tanstack/react-table": "^8.21.3",
     "@types/d3": "^7.4.3",
     "axios": "^1.18.0",
+    "better-sqlite3": "^12.11.1",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "cornerstone-core": "^2.6.1",
