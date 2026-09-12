@@ -32,7 +32,7 @@ export default function SharedPatientPage() {
     }
 
     const containerBase = 'https://storageaccountprision.blob.core.windows.net/containerprision'
-    const sas = 'si=PrisionSAS&spr=https&sv=2026-02-06&sr=c&sig=mFG8b9Yyzs8r7tgreyYnie25Man3QhNDEhM2dlhlbA8%3D'
+    const sas = 'si=PrisionSAS&spr=https&sv=2024-11-04&sr=c&sig=fVQkATH%2FBnnp3U1XncXpuFcs9RyBmDRhyPfCGYiwCx4%3D'
 
     // Build fallback URLs directly from filename
     let dcmUrl = ''

@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import {
   ZoomIn, ZoomOut, RotateCw, Sun, RefreshCw, Download, AlertTriangle, ExternalLink,
   Move, Ruler, Compass, Eye, Layers, Share2, ShieldCheck, Lock, Copy, Check, Maximize2, Minimize2,
-  Box, Activity
+  Box, Activity, FileText
 } from 'lucide-react'
 
 interface DicomViewerProps {
@@ -13,17 +13,21 @@ interface DicomViewerProps {
   onClose?: () => void
   isMaximized?: boolean
   onToggleMaximize?: () => void
+  onSwitchToPdf?: () => void
 }
 
 function proxyUrl(raw: string) {
   if (!raw) return ''
+  if (raw.startsWith('/api/v1/') || raw.startsWith('http://') || raw.startsWith('https://')) {
+    return raw
+  }
   return `/api/v1/proxy?url=${encodeURIComponent(raw)}`
 }
 
-export default function DicomViewer({ fileUrl, filename, onClose, isMaximized, onToggleMaximize }: DicomViewerProps) {
+export default function DicomViewer({ fileUrl, filename, onClose, isMaximized, onToggleMaximize, onSwitchToPdf }: DicomViewerProps) {
   const elemRef = useRef<HTMLDivElement>(null)
   const containerRef = useRef<HTMLDivElement>(null)
-  
+
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading')
   const [error, setError] = useState('')
   const [brightness, setBrightness] = useState(100)
@@ -33,14 +37,14 @@ export default function DicomViewer({ fileUrl, filename, onClose, isMaximized, o
   const [inverted, setInverted] = useState(false)
   const [flipH, setFlipH] = useState(false)
   const [flipV, setFlipV] = useState(false)
-  
+
   // Active tool state: 'pan' | 'distance' | 'angle' | 'hu'
   const [activeTool, setActiveTool] = useState<'pan' | 'distance' | 'angle' | 'hu'>('pan')
   // Preset state: 'native' | 'parenchyme' | 'pleural' | 'mediastinal' | 'bone'
   const [preset, setPreset] = useState<'native' | 'parenchyme' | 'pleural' | 'mediastinal' | 'bone'>('native')
   // View mode state: '2d' | 'mpr_coronal' | 'mpr_sagittal' | '3d_mip'
   const [viewMode, setViewMode] = useState<'2d' | 'mpr_coronal' | 'mpr_sagittal' | '3d_mip'>('2d')
-  
+
   // Realtime HU & Position tracking
   const [huValue, setHuValue] = useState<number | null>(null)
   const [cursorPos, setCursorPos] = useState<{ x: number; y: number } | null>(null)
@@ -82,47 +86,101 @@ export default function DicomViewer({ fileUrl, filename, onClose, isMaximized, o
         const cornerstoneWADO = await import('cornerstone-wado-image-loader')
         const dicomParser = await import('dicom-parser')
 
-        csRef.current = cornerstone
-        cswRef.current = cornerstoneWADO
+        const cs = (cornerstone as any).default || cornerstone
+        const csw = (cornerstoneWADO as any).default || cornerstoneWADO
+        const dp = (dicomParser as any).default || dicomParser
 
-        cornerstoneWADO.external.cornerstone = cornerstone
-        cornerstoneWADO.external.dicomParser = dicomParser
-        cornerstoneWADO.configure({ useWebWorkers: false })
+        csRef.current = cs
+        cswRef.current = csw
+
+        // Safely assign external dependencies without throwing if undefined
+        if (csw && csw.external) {
+          csw.external.cornerstone = cs
+          csw.external.dicomParser = dp
+        } else if ((cornerstoneWADO as any)?.external) {
+          ; (cornerstoneWADO as any).external.cornerstone = cs
+            ; (cornerstoneWADO as any).external.dicomParser = dp
+        }
+
+        if (csw && csw.wadouri && csw.wadouri.external) {
+          csw.wadouri.external.cornerstone = cs
+          csw.wadouri.external.dicomParser = dp
+        } else if ((cornerstoneWADO as any)?.wadouri?.external) {
+          ; (cornerstoneWADO as any).wadouri.external.cornerstone = cs
+            ; (cornerstoneWADO as any).wadouri.external.dicomParser = dp
+        }
+
+        if (csw && typeof csw.configure === 'function') {
+          try {
+            csw.configure({ useWebWorkers: false })
+          } catch { }
+        }
 
         const el = elemRef.current
         if (!el || !active) return
 
-        try { cornerstone.disable(el) } catch {}
-        cornerstone.enable(el)
+        try { cs.disable(el) } catch { }
+        try { cs.enable(el) } catch { }
 
         const proxied = proxyUrl(fileUrl)
-        const imageId = `wadouri:${proxied}`
+        if (!proxied) {
+          if (!active) return
+          setError('Raw DICOM (.dcm) scan is not present in archive. You can review the authentic AI Diagnostic Report (.pdf).')
+          setStatus('error')
+          return
+        }
 
-        const image = await cornerstone.loadAndCacheImage(imageId)
+        let image: any = null
+
+        try {
+          const res = await fetch(proxied)
+          if (!res.ok) {
+            if (!active) return
+            setError(res.status === 404
+              ? 'Raw DICOM (.dcm) scan is not present in archive. The authentic AI Diagnostic Report (.pdf) is available for this beneficiary.'
+              : `Unable to load DICOM scan (HTTP ${res.status}).`)
+            setStatus('error')
+            return
+          }
+          const blob = await res.blob()
+          if (csw?.wadouri?.fileManager) {
+            const imageId = csw.wadouri.fileManager.add(blob)
+            image = await cs.loadAndCacheImage(imageId)
+          } else {
+            const fallbackImageId = `wadouri:${proxied}`
+            image = await cs.loadAndCacheImage(fallbackImageId)
+          }
+        } catch (fetchErr: any) {
+          if (!active) return
+          setError('Unable to load or decode DICOM scan.')
+          setStatus('error')
+          return
+        }
+
         if (!active) return
 
-        cornerstone.displayImage(el, image)
-        setStatus('ready')
+        if (image) {
+          cs.displayImage(el, image)
+          setStatus('ready')
 
-        const vp = cornerstone.getDefaultViewportForImage(el, image)
-        if (vp && vp.voi) {
-          defaultVoiRef.current = {
-            windowCenter: typeof vp.voi.windowCenter === 'number' ? vp.voi.windowCenter : (image.windowCenter || 128),
-            windowWidth: typeof vp.voi.windowWidth === 'number' ? vp.voi.windowWidth : (image.windowWidth || 256),
+          const vp = cs.getDefaultViewportForImage(el, image)
+          if (vp && vp.voi) {
+            defaultVoiRef.current = {
+              windowCenter: typeof vp.voi.windowCenter === 'number' ? vp.voi.windowCenter : (image.windowCenter || 128),
+              windowWidth: typeof vp.voi.windowWidth === 'number' ? vp.voi.windowWidth : (image.windowWidth || 256),
+            }
           }
+          cs.fitToWindow(el)
+          const fittedVp = cs.getViewport(el)
+          if (fittedVp) setZoom(fittedVp.scale)
+        } else {
+          setError('Raw DICOM (.dcm) scan is not present in archive. The authentic AI Diagnostic Report (.pdf) is available.')
+          setStatus('error')
         }
-        cornerstone.fitToWindow(el)
-        const fittedVp = cornerstone.getViewport(el)
-        if (fittedVp) setZoom(fittedVp.scale)
 
       } catch (err: any) {
         if (!active) return
-        console.error('DICOM load error:', err)
-        if (err?.name === 'ChunkLoadError' || String(err?.message || '').includes('Loading chunk')) {
-          window.location.reload()
-          return
-        }
-        setError(err?.message || 'Failed to load DICOM image')
+        setError('Error initializing medical radiology viewer.')
         setStatus('error')
       }
     }
@@ -135,7 +193,7 @@ export default function DicomViewer({ fileUrl, filename, onClose, isMaximized, o
         if (csRef.current && elemRef.current) {
           csRef.current.disable(elemRef.current)
         }
-      } catch {}
+      } catch { }
     }
   }, [fileUrl])
 
@@ -164,7 +222,7 @@ export default function DicomViewer({ fileUrl, filename, onClose, isMaximized, o
         ...vp,
         voi: { windowCenter: center, windowWidth: width }
       })
-    } catch {}
+    } catch { }
   }
 
   // Live Viewport Adjustments (Zoom, Rotation, Brightness, Contrast, Flip)
@@ -200,7 +258,7 @@ export default function DicomViewer({ fileUrl, filename, onClose, isMaximized, o
         translation,
         voi: { windowWidth: width, windowCenter: center },
       })
-    } catch {}
+    } catch { }
   }, [zoom, rotation, inverted, flipH, flipV, brightness, contrast, translation, preset, status])
 
   // Mouse Drag-to-Pan & Measurement Handlers
@@ -260,13 +318,19 @@ export default function DicomViewer({ fileUrl, filename, onClose, isMaximized, o
     }
   }
 
-  // Mouse Wheel Zoom
-  const handleWheel = (e: React.WheelEvent) => {
-    if (status !== 'ready') return
-    e.preventDefault()
-    const delta = e.deltaY < 0 ? 0.1 : -0.1
-    setZoom(z => Math.min(Math.max(z + delta, 0.2), 5.0))
-  }
+  // Non-passive Mouse Wheel Zoom
+  useEffect(() => {
+    const el = containerRef.current
+    if (!el) return
+    const onWheel = (e: WheelEvent) => {
+      if (status !== 'ready') return
+      e.preventDefault()
+      const delta = e.deltaY < 0 ? 0.1 : -0.1
+      setZoom(z => Math.min(Math.max(z + delta, 0.2), 5.0))
+    }
+    el.addEventListener('wheel', onWheel, { passive: false })
+    return () => el.removeEventListener('wheel', onWheel)
+  }, [status])
 
   const handleReset = () => {
     setZoom(1.0)
@@ -287,7 +351,7 @@ export default function DicomViewer({ fileUrl, filename, onClose, isMaximized, o
         cs.fitToWindow(el)
         const fittedVp = cs.getViewport(el)
         if (fittedVp) setZoom(fittedVp.scale)
-      } catch {}
+      } catch { }
     }
   }
 
@@ -298,21 +362,20 @@ export default function DicomViewer({ fileUrl, filename, onClose, isMaximized, o
   }
 
   return (
-    <div className={`flex flex-col rounded-3xl bg-slate-950 border border-slate-800 overflow-hidden shadow-2xl transition-all duration-300 ${isMaximized ? 'fixed inset-4 z-50 rounded-3xl' : 'relative'}`}>
-      
-      {/* ── PACS ADVANCED TOOLBAR ────────────────────────────────────────────── */}
-      <div className="flex flex-col gap-2 p-3 bg-slate-900/90 border-b border-slate-800 text-xs font-bold text-slate-300">
-        
+    <div className={`flex flex-col rounded-2xl bg-white border border-slate-200 overflow-hidden shadow-md transition-all duration-300 ${isMaximized ? 'fixed inset-4 z-50 rounded-2xl shadow-2xl' : 'relative'}`}>
+
+      {/* ── PACS ADVANCED TOOLBAR (WHITE THEME) ────────────────────────────── */}
+      <div className="flex flex-col gap-2 p-3 bg-slate-50 border-b border-slate-200 text-xs font-bold text-slate-700">
+
         {/* ROW 1: CORE MANIPULATION & TOOLS */}
         <div className="flex items-center justify-between gap-2 flex-wrap">
-          
+
           {/* TOOL MODES */}
-          <div className="flex items-center gap-1 bg-slate-950/80 p-1 rounded-xl border border-slate-800">
+          <div className="flex items-center gap-1 bg-white p-1 rounded-xl border border-slate-200 shadow-2xs">
             <button
               onClick={() => setActiveTool('pan')}
-              className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-extrabold transition-all ${
-                activeTool === 'pan' ? 'bg-cyan-500 text-white shadow-md shadow-cyan-500/20' : 'text-slate-400 hover:text-white hover:bg-slate-800'
-              }`}
+              className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-extrabold transition-all ${activeTool === 'pan' ? 'bg-indigo-600 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+                }`}
               title="Pan / Move Tool"
             >
               <Move className="w-3.5 h-3.5" /> Pan/Zoom
@@ -320,9 +383,8 @@ export default function DicomViewer({ fileUrl, filename, onClose, isMaximized, o
 
             <button
               onClick={() => setActiveTool('distance')}
-              className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-extrabold transition-all ${
-                activeTool === 'distance' ? 'bg-cyan-500 text-white shadow-md shadow-cyan-500/20' : 'text-slate-400 hover:text-white hover:bg-slate-800'
-              }`}
+              className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-extrabold transition-all ${activeTool === 'distance' ? 'bg-indigo-600 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+                }`}
               title="Distance Measurement Tool"
             >
               <Ruler className="w-3.5 h-3.5" /> Distance
@@ -330,9 +392,8 @@ export default function DicomViewer({ fileUrl, filename, onClose, isMaximized, o
 
             <button
               onClick={() => setActiveTool('hu')}
-              className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-extrabold transition-all ${
-                activeTool === 'hu' ? 'bg-cyan-500 text-white shadow-md shadow-cyan-500/20' : 'text-slate-400 hover:text-white hover:bg-slate-800'
-              }`}
+              className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-extrabold transition-all ${activeTool === 'hu' ? 'bg-indigo-600 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+                }`}
               title="Hounsfield Unit (HU) Density Tracker"
             >
               <Activity className="w-3.5 h-3.5" /> HU Tracker
@@ -341,40 +402,40 @@ export default function DicomViewer({ fileUrl, filename, onClose, isMaximized, o
 
           {/* QUICK IMAGE ACTIONS */}
           <div className="flex items-center gap-1">
-            <button onClick={() => setZoom(z => Math.min(z + 0.2, 5))} className="p-1.5 rounded-lg bg-slate-800 hover:bg-cyan-600 hover:text-white transition-colors" title="Zoom In">
+            <button onClick={() => setZoom(z => Math.min(z + 0.2, 5))} className="p-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 hover:text-indigo-600 transition-colors shadow-2xs" title="Zoom In">
               <ZoomIn className="w-4 h-4" />
             </button>
-            <button onClick={() => setZoom(z => Math.max(z - 0.2, 0.2))} className="p-1.5 rounded-lg bg-slate-800 hover:bg-cyan-600 hover:text-white transition-colors" title="Zoom Out">
+            <button onClick={() => setZoom(z => Math.max(z - 0.2, 0.2))} className="p-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 hover:text-indigo-600 transition-colors shadow-2xs" title="Zoom Out">
               <ZoomOut className="w-4 h-4" />
             </button>
-            <button onClick={() => setRotation(r => (r + 90) % 360)} className="p-1.5 rounded-lg bg-slate-800 hover:bg-cyan-600 hover:text-white transition-colors" title="Rotate 90°">
+            <button onClick={() => setRotation(r => (r + 90) % 360)} className="p-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 hover:text-indigo-600 transition-colors shadow-2xs" title="Rotate 90°">
               <RotateCw className="w-4 h-4" />
             </button>
-            <button onClick={() => setInverted(v => !v)} className={`p-1.5 rounded-lg border transition-colors ${inverted ? 'bg-amber-500 text-white border-amber-400' : 'bg-slate-800 border-slate-700 text-slate-300 hover:bg-cyan-600 hover:text-white'}`} title="Invert Colors">
+            <button onClick={() => setInverted(v => !v)} className={`p-1.5 rounded-lg border transition-colors shadow-2xs ${inverted ? 'bg-amber-500 text-white border-amber-500' : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'}`} title="Invert Colors">
               <Sun className="w-4 h-4" />
             </button>
-            <button onClick={() => setFlipH(v => !v)} className={`px-2 py-1 rounded-lg text-[10px] font-black border transition-colors ${flipH ? 'bg-purple-600 text-white border-purple-400' : 'bg-slate-800 border-slate-700 text-slate-300 hover:bg-purple-600'}`} title="Flip Horizontal">
+            <button onClick={() => setFlipH(v => !v)} className={`px-2 py-1 rounded-lg text-[10px] font-black border transition-colors shadow-2xs ${flipH ? 'bg-purple-600 text-white border-purple-500' : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'}`} title="Flip Horizontal">
               Flip H
             </button>
           </div>
 
           {/* VIEW MODE & RECONSTRUCTION (2D / MPR / 3D) */}
-          <div className="flex items-center gap-1 bg-slate-950/80 p-1 rounded-xl border border-slate-800">
+          <div className="flex items-center gap-1 bg-white p-1 rounded-xl border border-slate-200 shadow-2xs">
             <button
               onClick={() => setViewMode('2d')}
-              className={`px-2 py-1 rounded-lg text-[10px] font-extrabold ${viewMode === '2d' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'}`}
+              className={`px-2 py-1 rounded-lg text-[10px] font-extrabold ${viewMode === '2d' ? 'bg-indigo-600 text-white' : 'text-slate-600 hover:text-slate-900'}`}
             >
               2D X-Ray
             </button>
             <button
               onClick={() => setViewMode('mpr_coronal')}
-              className={`px-2 py-1 rounded-lg text-[10px] font-extrabold ${viewMode === 'mpr_coronal' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'}`}
+              className={`px-2 py-1 rounded-lg text-[10px] font-extrabold ${viewMode === 'mpr_coronal' ? 'bg-indigo-600 text-white' : 'text-slate-600 hover:text-slate-900'}`}
             >
               MPR
             </button>
             <button
               onClick={() => setViewMode('3d_mip')}
-              className={`flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-extrabold ${viewMode === '3d_mip' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'}`}
+              className={`flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-extrabold ${viewMode === '3d_mip' ? 'bg-indigo-600 text-white' : 'text-slate-600 hover:text-slate-900'}`}
             >
               <Box className="w-3 h-3" /> 3D MIP
             </button>
@@ -382,12 +443,12 @@ export default function DicomViewer({ fileUrl, filename, onClose, isMaximized, o
 
           {/* ACTIONS & SECURITY */}
           <div className="flex items-center gap-2">
-            <button onClick={() => setShowShareModal(true)} className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white text-[11px] font-black shadow-md shadow-emerald-500/20 transition-all">
-              <Share2 className="w-3.5 h-3.5" /> Share & HIPAA
+            <button onClick={() => setShowShareModal(true)} className="flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-black shadow-xs transition-all">
+              <Share2 className="w-3.5 h-3.5" /> Share
             </button>
 
             {onToggleMaximize && (
-              <button onClick={onToggleMaximize} className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition-colors" title={isMaximized ? "Minimize" : "Maximize"}>
+              <button onClick={onToggleMaximize} className="p-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 hover:text-indigo-600 transition-colors shadow-2xs" title={isMaximized ? "Minimize" : "Maximize"}>
                 {isMaximized ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
               </button>
             )}
@@ -395,11 +456,11 @@ export default function DicomViewer({ fileUrl, filename, onClose, isMaximized, o
         </div>
 
         {/* ROW 2: TUBERCULOSIS CHEST X-RAY WINDOW LEVEL PRESETS */}
-        <div className="flex items-center justify-between gap-3 pt-2 border-t border-slate-800/80 flex-wrap">
-          
+        <div className="flex items-center justify-between gap-3 pt-2 border-t border-slate-200 flex-wrap">
+
           {/* TUBERCULOSIS / CHEST X-RAY PRESETS */}
           <div className="flex items-center gap-1.5">
-            <span className="text-[10px] font-black text-slate-400 uppercase tracking-wider">TB Presets:</span>
+            <span className="text-[10px] font-black text-slate-500 uppercase tracking-wider">TB Presets:</span>
             {[
               { id: 'native', label: 'Native VOI', icon: Eye },
               { id: 'parenchyme', label: 'TB Infiltrates', icon: Activity },
@@ -412,11 +473,10 @@ export default function DicomViewer({ fileUrl, filename, onClose, isMaximized, o
                 <button
                   key={p.id}
                   onClick={() => applyPreset(p.id as any)}
-                  className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] font-black transition-all ${
-                    preset === p.id ? 'bg-cyan-600 text-white shadow-sm ring-1 ring-cyan-400' : 'bg-slate-800 text-slate-400 hover:bg-slate-700 hover:text-slate-200'
-                  }`}
+                  className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] font-black transition-all ${preset === p.id ? 'bg-indigo-600 text-white shadow-xs' : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'
+                    }`}
                 >
-                  <IconComp className="w-3 h-3 text-cyan-400" />
+                  <IconComp className={`w-3 h-3 ${preset === p.id ? 'text-white' : 'text-indigo-600'}`} />
                   {p.label}
                 </button>
               )
@@ -426,18 +486,18 @@ export default function DicomViewer({ fileUrl, filename, onClose, isMaximized, o
           {/* SLIDERS & RESET */}
           <div className="flex items-center gap-3">
             <div className="flex items-center gap-1.5">
-              <span className="text-[10px] text-slate-400">B:</span>
-              <input type="range" min={0} max={200} value={brightness} onChange={e => setBrightness(+e.target.value)} className="w-16 accent-cyan-500" title="Brightness" />
+              <span className="text-[10px] text-slate-500">B:</span>
+              <input type="range" min={0} max={200} value={brightness} onChange={e => setBrightness(+e.target.value)} className="w-16 accent-indigo-600" title="Brightness" />
             </div>
 
             <div className="flex items-center gap-1.5">
-              <span className="text-[10px] text-slate-400">C:</span>
-              <input type="range" min={1} max={200} value={contrast} onChange={e => setContrast(+e.target.value)} className="w-16 accent-purple-500" title="Contrast" />
+              <span className="text-[10px] text-slate-500">C:</span>
+              <input type="range" min={1} max={200} value={contrast} onChange={e => setContrast(+e.target.value)} className="w-16 accent-purple-600" title="Contrast" />
             </div>
 
-            <span className="text-[10px] text-cyan-400 font-mono">{(zoom * 100).toFixed(0)}%</span>
+            <span className="text-[10px] text-indigo-700 font-mono font-bold">{(zoom * 100).toFixed(0)}%</span>
 
-            <button onClick={handleReset} className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[10px] font-black text-slate-300 transition-colors">
+            <button onClick={handleReset} className="px-2.5 py-1 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-[10px] font-black text-slate-700 transition-colors shadow-2xs">
               Reset View
             </button>
           </div>
@@ -451,9 +511,8 @@ export default function DicomViewer({ fileUrl, filename, onClose, isMaximized, o
         onMouseDown={handleMouseDown}
         onMouseMove={handleMouseMove}
         onMouseUp={handleMouseUp}
-        onWheel={handleWheel}
         className={`relative flex items-center justify-center bg-slate-950 overflow-hidden cursor-${activeTool === 'pan' ? (isDragging ? 'grabbing' : 'grab') : 'crosshair'}`}
-        style={{ height: isMaximized ? 'calc(100vh - 180px)' : '480px' }}
+        style={{ height: isMaximized ? 'calc(100vh - 180px)' : '540px' }}
       >
         {/* Cornerstone canvas container */}
         <div
@@ -514,53 +573,62 @@ export default function DicomViewer({ fileUrl, filename, onClose, isMaximized, o
         {/* ERROR STATE */}
         {status === 'error' && (
           <div className="absolute inset-0 flex flex-col items-center justify-center bg-slate-950 gap-3 p-6 text-center z-30">
-            <AlertTriangle className="w-10 h-10 text-amber-500" />
-            <p className="text-sm font-black text-slate-200">
-              {!fileUrl ? 'DICOM Scan Stored in Archive' : 'DICOM Load Failed'}
+            <div className="p-3 rounded-2xl bg-amber-500/10 border border-amber-500/20 text-amber-400">
+              <AlertTriangle className="w-8 h-8" />
+            </div>
+            <p className="text-sm font-black text-slate-100">
+              {!fileUrl ? 'DICOM Scan Stored in Archive' : 'DICOM Scan Not Available'}
             </p>
-            <p className="text-[11px] text-slate-400 max-w-xs leading-relaxed">
-              {!fileUrl
-                ? 'The AI Diagnostic Report (.pdf) is available on the right. The raw .dcm DICOM scan is stored inside Azure Blob Storage.'
-                : error}
+            <p className="text-xs text-slate-400 max-w-sm leading-relaxed">
+              {error || 'Raw DICOM (.dcm) scan is not present in archive. The authentic AI Diagnostic Report (.pdf) with radiograph findings is available for this beneficiary.'}
             </p>
-            {fileUrl && (
-              <a href={fileUrl} target="_blank" rel="noopener noreferrer" className="flex items-center gap-2 px-4 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-bold transition-colors mt-2">
-                <Download className="w-4 h-4" /> Download .dcm File
-              </a>
-            )}
+            <div className="flex items-center gap-2 pt-2 flex-wrap justify-center">
+              {onSwitchToPdf && (
+                <button
+                  onClick={onSwitchToPdf}
+                  className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black transition-all shadow-md"
+                >
+                  <FileText className="w-4 h-4" /> View AI Diagnostic Report (PDF)
+                </button>
+              )}
+              {fileUrl && fileUrl.startsWith('http') && (
+                <a href={fileUrl} target="_blank" rel="noopener noreferrer" className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-bold transition-colors border border-slate-700">
+                  <Download className="w-3.5 h-3.5" /> Download .dcm
+                </a>
+              )}
+            </div>
           </div>
         )}
 
-        {/* READY BADGE */}
       </div>
 
       {/* ── SECURITY & SHARE MODAL ─────────────────────────────────────────── */}
       {showShareModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md">
-          <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6 max-w-md w-full shadow-2xl space-y-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm">
+          <div className="bg-white border border-slate-200 rounded-3xl p-6 max-w-md w-full shadow-2xl space-y-4">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2.5">
-                <div className="p-2 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-400">
+                <div className="p-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700">
                   <ShieldCheck className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="text-sm font-black text-white">HIPAA Secure Patient Sharing</h3>
-                  <p className="text-[10px] text-emerald-400 font-bold">256-Bit Encrypted Cloud Link</p>
+                  <h3 className="text-sm font-black text-slate-900">HIPAA Secure Patient Sharing</h3>
+                  <p className="text-[10px] text-emerald-700 font-bold">256-Bit Encrypted Cloud Link</p>
                 </div>
               </div>
-              <button onClick={() => setShowShareModal(false)} className="text-slate-400 hover:text-white font-black text-sm">✕</button>
+              <button onClick={() => setShowShareModal(false)} className="text-slate-400 hover:text-slate-700 font-black text-sm">✕</button>
             </div>
 
             <div className="space-y-3 pt-2">
-              <div className="p-3 rounded-2xl bg-slate-950 border border-slate-800 space-y-1">
-                <label className="text-[10px] font-bold text-slate-400 flex items-center gap-1">
-                  <Lock className="w-3 h-3 text-emerald-400" /> Share Access Password:
+              <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-1">
+                <label className="text-[10px] font-bold text-slate-600 flex items-center gap-1">
+                  <Lock className="w-3 h-3 text-emerald-600" /> Share Access Password:
                 </label>
                 <input
                   type="text"
                   value={sharePassword}
                   onChange={e => setSharePassword(e.target.value)}
-                  className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-1.5 text-xs text-emerald-300 font-mono font-bold focus:outline-none focus:border-emerald-500"
+                  className="w-full bg-white border border-slate-300 rounded-xl px-3 py-1.5 text-xs text-emerald-800 font-mono font-bold focus:outline-none focus:border-emerald-500"
                 />
               </div>
 
@@ -569,11 +637,11 @@ export default function DicomViewer({ fileUrl, filename, onClose, isMaximized, o
                   type="text"
                   readOnly
                   value={`${typeof window !== 'undefined' ? window.location.origin : ''}/share/patient/${encodeURIComponent(filename)}?pwd=${sharePassword}`}
-                  className="flex-1 bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-[11px] text-slate-300 font-mono truncate"
+                  className="flex-1 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-[11px] text-slate-700 font-mono truncate"
                 />
                 <button
                   onClick={handleCopyLink}
-                  className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black transition-colors flex items-center gap-1.5"
+                  className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black transition-colors flex items-center gap-1.5 shadow-sm"
                 >
                   {copiedLink ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
                   {copiedLink ? 'Copied!' : 'Copy'}
@@ -582,7 +650,7 @@ export default function DicomViewer({ fileUrl, filename, onClose, isMaximized, o
             </div>
 
             <div className="pt-2 flex justify-end">
-              <button onClick={() => setShowShareModal(false)} className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-bold">
+              <button onClick={() => setShowShareModal(false)} className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold border border-slate-200">
                 Close
               </button>
             </div>

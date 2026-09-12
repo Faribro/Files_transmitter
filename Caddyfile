@@ -1,0 +1,68 @@
+# ==============================================================================
+# Production Option A: High-Performance Caddyfile with Native HTTP/3 (QUIC)
+# ==============================================================================
+
+tb-engine.allianceindia.org {
+	# Activate highly efficient modern compression algorithms
+	encode gzip zstd
+
+	# Use existing validated SSL certificates from host
+	tls /etc/ssl/tb-engine/fullchain.pem /etc/ssl/tb-engine/privkey.pem
+
+	# Secure Enterprise PWA Edge Headers
+	header {
+		# Enforce HTTP Strict Transport Security (HSTS)
+		Strict-Transport-Security "max-age=63072000; includeSubDomains; preload"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "SAMEORIGIN"
+		Referrer-Policy "strict-origin-when-cross-origin"
+
+		# Lock down unneeded peripheral APIs within the container
+		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
+
+		# Tailored Content Security Policy for Medical Dashboard & DICOM viewer
+		Content-Security-Policy "frame-ancestors 'self' https://*.vercel.app;"
+
+		# Advertise raw HTTP/3 availability over UDP port 443
+		Alt-Svc `h3=":443"; max=2592000`
+	}
+
+	# PWA Service Worker caching rules (never cache sw.js)
+	@sw_asset {
+		path /sw.js
+	}
+	header @sw_asset {
+		Cache-Control "no-cache, no-store, must-revalidate, max-age=0"
+		Pragma "no-cache"
+	}
+
+	# Web App Manifest caching
+	@manifest_asset {
+		path /manifest.webmanifest /manifest.json
+	}
+	header @manifest_asset {
+		Cache-Control "public, max-age=86400"
+	}
+
+	# Next.js Static Immutable Bundles
+	@static_assets {
+		path /_next/static/*
+	}
+	header @static_assets {
+		Cache-Control "public, max-age=31536000, immutable"
+	}
+
+	# PWA App Icons & Static Assets
+	@icons_assets {
+		path /icons/*
+	}
+	header @icons_assets {
+		Cache-Control "public, max-age=604800"
+	}
+
+	# Proxy traffic to the Next.js standalone engine
+	reverse_proxy 127.0.0.1:3000 {
+		header_up Host {host}
+		header_up X-Real-IP {remote_host}
+	}
+}

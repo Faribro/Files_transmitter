@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 
-const AZURE_SAS_TOKEN = 'si=PrisionSAS&spr=https&sv=2026-02-06&sr=c&sig=mFG8b9Yyzs8r7tgreyYnie25Man3QhNDEhM2dlhlbA8%3D'
+const AZURE_SAS_TOKEN = 'si=PrisionSAS&spr=https&sv=2024-11-04&sr=c&sig=fVQkATH%2FBnnp3U1XncXpuFcs9RyBmDRhyPfCGYiwCx4%3D'
 
 function getPathVariants(urlPath: string): string[] {
   const baseVariants: string[] = [urlPath]
@@ -73,12 +73,23 @@ function getPathVariants(urlPath: string): string[] {
   return Array.from(new Set(finalVariants))
 }
 
+import { streamClinicalFile } from '@/lib/serverFileResolver'
+
 async function handleProxyRequest(request: NextRequest, isHead = false) {
   const { searchParams } = request.nextUrl
+  const fileId = searchParams.get('file_id') || searchParams.get('id')
+  const patientId = searchParams.get('patient_id') || searchParams.get('unique_id')
+  const fileType = searchParams.get('type') || searchParams.get('kind') || 'pdf'
+
+  if (fileId || patientId) {
+    const kind = (fileType === 'dcm' || fileType === 'dicom') ? 'dicom' : 'pdf'
+    return streamClinicalFile(request, kind)
+  }
+
   let rawUrl = searchParams.get('url') || searchParams.get('file')
 
   if (!rawUrl) {
-    return NextResponse.json({ error: 'Missing file url' }, { status: 400 })
+    return NextResponse.json({ error: 'Missing file url or file_id' }, { status: 400 })
   }
 
   try {

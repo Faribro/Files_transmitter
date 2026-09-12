@@ -1,0 +1,49 @@
+version: '3.8'
+
+networks:
+  pwa-net:
+    driver: bridge
+
+services:
+  nextjs-app:
+    image: localhost/medical-dashboard:latest
+    container_name: medical-dashboard-pwa
+    restart: always
+    networks:
+      - pwa-net
+    environment:
+      - NODE_ENV=production
+      - PORT=3000
+      - HOSTNAME=0.0.0.0
+    ports:
+      - "127.0.0.1:3000:3000"
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('http').get('http://127.0.0.1:3000/manifest.webmanifest', (r) => {if (r.statusCode !== 200) process.exit(1);})"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  caddy-ingress:
+    image: caddy:2-alpine
+    container_name: caddy-pwa-proxy
+    restart: always
+    ports:
+      - "80:80/tcp"
+      - "443:443/tcp"
+      - "443:443/udp" # Crucial line for native HTTP/3 over QUIC
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - /etc/ssl/tb-engine:/etc/ssl/tb-engine:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      - pwa-net
+    depends_on:
+      - nextjs-app
+    profiles:
+      - caddy-ingress
+
+volumes:
+  caddy_data:
+  caddy_config:

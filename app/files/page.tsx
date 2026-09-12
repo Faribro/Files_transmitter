@@ -3,7 +3,7 @@ import Link from 'next/link'
 import { FileText, Folder, Calendar, User, ArrowLeft } from 'lucide-react'
 
 async function getOrganizedFiles(facility?: string) {
-  const baseUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'
+  const baseUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3000'
   let url = `${baseUrl}/api/v1/files?limit=50&status=ready`
   if (facility) url += `&facility=${facility}`
   

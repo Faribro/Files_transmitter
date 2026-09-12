@@ -24,17 +24,18 @@ function PatientsContent() {
   const router = useRouter()
   
   const facilityParam = searchParams.get('facility')
+  const idParam = searchParams.get('id') || searchParams.get('patient') || searchParams.get('patient_id') || searchParams.get('search')
   
   const [patients, setPatients] = useState<PatientRecord[]>([])
   const [total, setTotal] = useState(0)
   const [page, setPage] = useState(1)
   const [limit, setLimit] = useState(25)
   const [loading, setLoading] = useState(true)
-  const [searchQuery, setSearchQuery] = useState('')
+  const [searchQuery, setSearchQuery] = useState(idParam || '')
   
   const [facilityFilter, setFacilityFilter] = useState<string>(facilityParam || 'all')
   const [statusFilter, setStatusFilter] = useState<string>('all')
-  const [selectedPatientId, setSelectedPatientId] = useState<string | null>(null)
+  const [selectedPatientId, setSelectedPatientId] = useState<string | null>(idParam || null)
   
   const [stats, setStats] = useState({
     total_patients: 0,
@@ -46,12 +47,16 @@ function PatientsContent() {
     with_pdf_only: 0
   })
 
-  // Synchronize URL facility param
+  // Synchronize URL facility & patient param
   useEffect(() => {
     if (facilityParam) {
       setFacilityFilter(facilityParam)
     }
-  }, [facilityParam])
+    if (idParam) {
+      setSelectedPatientId(idParam)
+      setSearchQuery(idParam)
+    }
+  }, [facilityParam, idParam])
 
   // Fetch stats once on load
   useEffect(() => {
