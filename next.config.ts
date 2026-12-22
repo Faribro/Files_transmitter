@@ -1,11 +1,13 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  output: "standalone", // Forces generation of a minimal standalone execution shell
+  output: "standalone",
   reactStrictMode: true,
   turbopack: {},
-  allowedDevOrigins: ['medical-transmitter.duckdns.org', 'tb-engine.allianceindia.org'],
-  // Ensure service workers and manifests can be fetched correctly
+  allowedDevOrigins: [
+    'samadhaan.allianceindia.org',
+    'tb-engine.allianceindia.org',
+  ],
   async headers() {
     return [
       {
@@ -16,22 +18,20 @@ const nextConfig: NextConfig = {
         ],
       },
       {
-        source: '/:path*',
+        source: "/:path*",
         headers: [
+          { key: "X-Frame-Options", value: "SAMEORIGIN" },
           {
-            key: 'X-Frame-Options',
-            value: 'SAMEORIGIN',
+            key: "Content-Security-Policy",
+            value: "frame-ancestors 'self' https://samadhaan.allianceindia.org;",
           },
-          {
-            key: 'Content-Security-Policy',
-            value: "frame-ancestors 'self' https://*.vercel.app;",
-          },
+          { key: "X-Content-Type-Options", value: "nosniff" },
+          { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
         ],
       },
     ];
   },
   webpack: (config, { isServer }) => {
-    // Handle node modules that are used in client-side code
     if (!isServer) {
       config.resolve.fallback = {
         ...config.resolve.fallback,
@@ -42,11 +42,8 @@ const nextConfig: NextConfig = {
         buffer: false,
       };
     }
-    
-    // Handle canvas module
     config.externals = config.externals || [];
     config.externals.push('canvas');
-    
     return config;
   },
 };

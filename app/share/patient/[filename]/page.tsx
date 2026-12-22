@@ -1,6 +1,7 @@
 'use client'
 
 import { useState, useEffect } from 'react'
+import Link from 'next/link'
 import { useParams, useSearchParams } from 'next/navigation'
 import DicomViewer from '@/components/DicomViewer'
 import PdfReportViewer from '@/components/PdfReportViewer'
@@ -31,24 +32,10 @@ export default function SharedPatientPage() {
       setIsAuthenticated(true)
     }
 
-    const containerBase = 'https://storageaccountprision.blob.core.windows.net/containerprision'
-    const sas = 'si=PrisionSAS&spr=https&sv=2024-11-04&sr=c&sig=fVQkATH%2FBnnp3U1XncXpuFcs9RyBmDRhyPfCGYiwCx4%3D'
-
-    // Build fallback URLs directly from filename
-    let dcmUrl = ''
-    let pdfUrl = ''
-
-    if (decodedFilename.endsWith('.dcm')) {
-      dcmUrl = `${containerBase}/${decodedFilename}?${sas}`
-      pdfUrl = `${containerBase}/${decodedFilename.replace('.dcm', '.pdf')}?${sas}`
-    } else if (decodedFilename.endsWith('.pdf')) {
-      pdfUrl = `${containerBase}/${decodedFilename}?${sas}`
-      dcmUrl = `${containerBase}/${decodedFilename.replace('.pdf', '.dcm')}?${sas}`
-    } else {
-      // Patient ID code passed
-      dcmUrl = `${containerBase}/${decodedFilename}.dcm?${sas}`
-      pdfUrl = `${containerBase}/${decodedFilename}.pdf?${sas}`
-    }
+    const cleanPatientId = decodedFilename.split('_')[0].split('.')[0]
+    // Security: NEVER embed SAS tokens in client bundles — always route via same-origin proxy
+    const dcmUrl = `/api/v1/files/dicom?patient_id=${encodeURIComponent(cleanPatientId)}`
+    const pdfUrl = `/api/v1/files/pdf?patient_id=${encodeURIComponent(cleanPatientId)}`
 
     setPatientData({
       patient_id: decodedFilename.split('_')[0].split('.')[0],
@@ -90,9 +77,9 @@ export default function SharedPatientPage() {
           </div>
         </div>
 
-        <a href="/" className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-300 text-xs font-black transition-colors border border-slate-800">
+        <Link href="/" className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-300 text-xs font-black transition-colors border border-slate-800">
           <ArrowLeft className="w-4 h-4" /> Return to Dashboard
-        </a>
+        </Link>
       </header>
 
       {/* ── PASSWORD VERIFICATION SCREEN ─────────────────────────────────── */}

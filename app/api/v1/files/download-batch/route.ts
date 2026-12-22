@@ -1,126 +1,117 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { Readable } from 'stream'
-// @ts-ignore
 import { ZipArchive } from 'archiver'
-import { resolveBatchInventory, generateBatchLinelistCsv, safeAzureUrl } from '@/lib/serverFileResolver'
+import { streamDriveFile } from '@/lib/driveClient'
+import { listDriveFolderFilesRecursive } from '@/lib/driveIndex'
+import { generateBatchLinelistCsv, resolveBatchInventory } from '@/lib/serverFileResolver'
 
 export const dynamic = 'force-dynamic'
-
-const AZURE_SAS_TOKEN = 'si=PrisionSAS&spr=https&sv=2024-11-04&sr=c&sig=fVQkATH%2FBnnp3U1XncXpuFcs9RyBmDRhyPfCGYiwCx4%3D'
 
 export async function GET(request: NextRequest) {
   try {
     const { searchParams } = request.nextUrl
-    const facility = searchParams.get('facility') || 'AKROSS'
-    const month = searchParams.get('month') || undefined
-    const date = searchParams.get('date') || undefined
-    const suspectedOnly = searchParams.get('suspected_only') === 'true' || searchParams.get('suspected') === 'true'
-    const fileTypesParam = searchParams.get('file_types') || 'all'
+    const driveFolderId = searchParams.get('folderId')?.trim()
     const includeLinelist = searchParams.get('include_linelist') !== 'false'
-    const limit = searchParams.get('limit') ? parseInt(searchParams.get('limit')!, 10) : undefined
 
-    const fileTypes: ('all' | 'dcm' | 'pdf')[] = fileTypesParam === 'dcm'
-      ? ['dcm']
-      : fileTypesParam === 'pdf'
-        ? ['pdf']
-        : ['all']
+    let archiveFiles: Array<{ id: string; relativePath: string }> = []
+    let scopeId = 'drive_archive'
 
-    // 1. Resolve authoritative file inventory
-    const manifest = resolveBatchInventory({
-      facility,
-      month,
-      date,
-      suspectedOnly,
-      fileTypes,
-      limit,
-    })
+    if (driveFolderId) {
+      const files = await listDriveFolderFilesRecursive(driveFolderId)
+      archiveFiles = files.map((f) => ({ id: f.id, relativePath: f.relativePath }))
+      scopeId = driveFolderId.replace(/[^a-zA-Z0-9_-]/g, '_')
+    } else {
+      const facility = searchParams.get('facility') || undefined
+      const month = searchParams.get('month') || undefined
+      const date = searchParams.get('date') || undefined
+      const suspectedOnly =
+        searchParams.get('suspected_only') === 'true' || searchParams.get('suspected') === 'true'
+      const fileTypesParam = searchParams.get('file_types') || 'all'
+      const limit = searchParams.get('limit') ? parseInt(searchParams.get('limit')!, 10) : undefined
+      const fileTypes: ('all' | 'dcm' | 'pdf')[] =
+        fileTypesParam === 'dcm' ? ['dcm'] : fileTypesParam === 'pdf' ? ['pdf'] : ['all']
 
-    if (manifest.files.length === 0) {
+      const manifest = resolveBatchInventory({
+        facility,
+        month,
+        date,
+        suspectedOnly,
+        fileTypes,
+        limit,
+      })
+      archiveFiles = manifest.files.map((f) => ({
+        id: f.drive_file_id,
+        relativePath: f.relative_path,
+      }))
+      scopeId = manifest.scope_id
+    }
+
+    if (archiveFiles.length === 0) {
       return NextResponse.json(
-        { error: 'No matching files found for the requested criteria' },
+        { error: 'No matching files found in Google Drive for the requested criteria' },
         { status: 404 }
       )
     }
 
-    // 2. Initialize zero-compression (STORE Level 0) streaming ZIP
-    // Level 0 is essential: DCM and PDF are already compressed; Level 0 achieves full wire speed without CPU lag
+    // STORE (Level 0) streaming ZIP — DCM and PDF are already compressed
     const zip = new ZipArchive({ store: true })
     const webStream = Readable.toWeb(zip)
 
-    // 3. Append CSV Linelist index if requested
-    if (includeLinelist) {
+    if (includeLinelist && !driveFolderId) {
       try {
-        const csvContent = generateBatchLinelistCsv({ facility, month, date, suspectedOnly })
-        zip.append(csvContent, { name: `${manifest.scope_id}_linelist.csv` })
+        const csvContent = generateBatchLinelistCsv({
+          facility: searchParams.get('facility') || undefined,
+          month: searchParams.get('month') || undefined,
+          date: searchParams.get('date') || undefined,
+        })
+        zip.append(csvContent, { name: `${scopeId}_linelist.csv` })
       } catch (err) {
         console.warn('Failed to embed linelist CSV in batch zip:', err)
       }
     }
 
-    // 4. Background streaming pipeline fetching blobs from Azure with controlled concurrency
     ;(async () => {
       try {
         const CONCURRENCY = 6
-        const queue = [...manifest.files]
-
+        const queue = [...archiveFiles]
         const worker = async () => {
           while (queue.length > 0) {
             const file = queue.shift()
             if (!file) break
-
             try {
-              const safeUrl = safeAzureUrl(file.azure_blob_url)
-              const authUrl = safeUrl.includes('?') ? safeUrl : `${safeUrl}?${AZURE_SAS_TOKEN}`
-
-              const controller = new AbortController()
-              const timeout = setTimeout(() => controller.abort(), 15000)
-
-              const res = await fetch(authUrl, {
-                signal: controller.signal,
-                cache: 'no-store',
-              })
-              clearTimeout(timeout)
-
+              const res = await streamDriveFile(file.id)
               if (res.ok && res.body) {
-                // @ts-ignore
-                const nodeStream = Readable.fromWeb(res.body)
-                zip.append(nodeStream, { name: file.relative_path })
+                // @ts-expect-error Node/Web Readable interop
+                zip.append(Readable.fromWeb(res.body), { name: file.relativePath })
               }
             } catch (fileErr) {
-              console.warn(`Skipping missing blob ${file.id}:`, fileErr)
+              console.warn(`Skipping Drive file ${file.id}:`, fileErr)
             }
           }
         }
-
-        const workers = Array.from({ length: CONCURRENCY }, () => worker())
-        await Promise.all(workers)
-
+        await Promise.all(Array.from({ length: CONCURRENCY }, () => worker()))
         await zip.finalize()
       } catch (pipelineErr) {
-        console.error('Error in streaming zip pipeline:', pipelineErr)
+        console.error('Error in Drive streaming zip pipeline:', pipelineErr)
         try {
           zip.destroy(pipelineErr instanceof Error ? pipelineErr : undefined)
-        } catch { }
+        } catch {
+          // ignore
+        }
       }
     })()
 
-    const filename = `${manifest.scope_id}_archive.zip`
-
-    return new Response(webStream as any, {
+    return new Response(webStream as unknown as BodyInit, {
       status: 200,
       headers: {
         'Content-Type': 'application/zip',
-        'Content-Disposition': `attachment; filename="${filename}"`,
-        'Alt-Svc': 'h3=":443"; ma=86400',
-        'Transfer-Encoding': 'chunked',
+        'Content-Disposition': `attachment; filename="${scopeId}_archive.zip"`,
         'Cache-Control': 'no-cache, no-store',
       },
     })
-  } catch (error: any) {
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : 'Internal error processing batch download'
     console.error('Batch download route error:', error)
-    return NextResponse.json(
-      { error: error.message || 'Internal error processing batch download' },
-      { status: 500 }
-    )
+    return NextResponse.json({ error: msg }, { status: 500 })
   }
 }

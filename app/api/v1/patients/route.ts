@@ -1,16 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
-// @ts-ignore
-import Database from 'better-sqlite3'
+import { getMedicalDb } from '@/lib/db'
 
-const DB_PATH = '/home/azureuser/medical-migration/medical_migration.db'
-
-let db: any = null
-function getDb() {
-  if (!db) {
-    db = new Database(DB_PATH, { readonly: true })
-    db.pragma('journal_mode = WAL')
-  }
-  return db
+function getDb(): any {
+  return getMedicalDb()
 }
 
 function normalizeDate(dStr: string | null, monthKey: string): string {

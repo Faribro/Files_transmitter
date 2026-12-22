@@ -1,18 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
-// @ts-ignore
-import Database from 'better-sqlite3'
+import { getMedicalDb } from '@/lib/db'
 
-const DB_PATH = '/home/azureuser/medical-migration/medical_migration.db'
-const AZURE_SAS_TOKEN = 'si=PrisionSAS&spr=https&sv=2024-11-04&sr=c&sig=fVQkATH%2FBnnp3U1XncXpuFcs9RyBmDRhyPfCGYiwCx4%3D'
-const AZURE_BASE_URL = 'https://storageaccountprision.blob.core.windows.net/containerprision'
-
-let dbInstance: any = null
-function getDatabase() {
-  if (!dbInstance) {
-    dbInstance = new Database(DB_PATH, { readonly: true })
-    dbInstance.pragma('journal_mode = WAL')
-  }
-  return dbInstance
+function getDatabase(): any {
+  return getMedicalDb()
 }
 
 function toOrdinalDateFolder(dateStr?: string): string {
@@ -49,6 +39,9 @@ export async function GET(
 
   try {
     const db = getDatabase()
+    if (!db) {
+      return NextResponse.json({ found: false, error: 'Legacy SQLite database not mounted' }, { status: 404 })
+    }
     
     // 1. Extract candidate IDs to handle timestamps or sheet suffixes (e.g. AS15JBL00020307_396 -> AS15JBL00020307)
     const candidateIds = new Set<string>([patientId])
@@ -212,11 +205,11 @@ export async function GET(
     const structuredPdfPath = realPdfPath || (hasRealPdf ? `Prison_and_OCS_Intervention/Medical_Files/${facility}/${month}/${dateFolderStr}/${cleanUid}/${cleanUid}.pdf` : '')
     const structuredDcmPath = realDcmPath || (hasRealDcm ? `Prison_and_OCS_Intervention/Medical_Files/${facility}/${month}/${dateFolderStr}/${cleanUid}/${cleanUid}.dcm` : '')
 
-    const directPdfUrl = hasRealPdf ? `${AZURE_BASE_URL}/${structuredPdfPath}?${AZURE_SAS_TOKEN}` : ''
-    const directDcmUrl = hasRealDcm ? `${AZURE_BASE_URL}/${structuredDcmPath}?${AZURE_SAS_TOKEN}` : ''
-
     const proxyPdfUrl = hasRealPdf ? `/api/v1/files/pdf?patient_id=${encodeURIComponent(cleanUid)}` : ''
     const proxyDcmUrl = hasRealDcm ? `/api/v1/files/dicom?patient_id=${encodeURIComponent(cleanUid)}` : ''
+    // Security: NEVER expose raw Azure SAS tokens to the browser — always use same-origin proxy URLs
+    const directPdfUrl = proxyPdfUrl
+    const directDcmUrl = proxyDcmUrl
 
     return NextResponse.json({
       found: true,
